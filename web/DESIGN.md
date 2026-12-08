@@ -53,3 +53,13 @@ Mode: **Operate**。用户是日常办公室环境中的内容运营、客服与
 - 当前 Element Plus 全量依赖导致约 1.1 MB JS（gzip 约 362 KB），Vite 有 chunk 大于 500 KB 提示，非构建失败。后续可按组件/路由拆包。
 - 生产依赖 `npm audit --omit=dev` 为 0；完整审计尚有 4 项开发链 moderate（js-beautify/glob/minimatch/editorconfig），已将旧 Vitest critical 修复为 Vitest 5。不可把开发依赖剩余问题描述为零风险。
 - 无外部图片、模型密钥、CDN 字体、营销素材或需要授权的 raster。
+
+## 经营分析扩展（2026-12-08）
+
+新增第五工作区“经营分析”，继承既有 Operate 视觉系统。ECharts 按需注册 Funnel/Bar、Grid/Tooltip/Legend/Aria 与 SVG renderer；工作区动态加载，不把图表库加入首屏主包。ResizeObserver 负责尺寸变化，组件卸载时 disconnect/dispose。
+
+数据全部来自 `/analytics`：去重线索、有效线索、已完成跟进的有效客户、签约有效客户的阶段漏斗；首个留资来源的渠道数量与金额；任务状态堆叠；可定位至咨询或线索的业务待办。阶段不表示强制转化顺序，已跟进和签约不保证包含关系。不虚构时间趋势、预测或渠道 CAC。图表同时保留数据底表、空态、失败重试与数据刷新入口。
+
+Power BI 导出读取 `/exports/powerbi`，以 fflate 打包 UTF-8 BOM CSV、metadata.json 与 README。字符串进行公式注入防护，真实数值保持数值；金额整数分不在导出时偷偷转换。导出是离线快照，不声称 Power BI 在线连接或自动刷新。
+
+2026-12-08 15:08（Asia/Shanghai）重新验证当前代码：`npm run typecheck` 通过；`npm run test` **4 个文件、25 项测试全部通过**；`npm run build` 通过。经营分析独立块 549.21 KB（gzip 191.26 KB），主块 1,101.70 KB（gzip 364.38 KB），仍有超过 500 KB 的打包提示。此轮未增加截图视觉验收声明。

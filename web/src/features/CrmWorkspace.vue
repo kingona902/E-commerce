@@ -2,14 +2,14 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { request, labels } from '../api'
 import type { Conversation, Lead, Publication } from '../types'
-const props=defineProps<{conversations:Conversation[];leads:Lead[];publications:Publication[];busy:boolean;mode:string;action:(work:()=>Promise<unknown>,message?:string)=>Promise<void>}>()
-const selectedId=ref(''),message=ref(''),role=ref('customer'),search=ref(''),leadFilter=ref('all'),newPublication=ref('')
+const props=defineProps<{conversations:Conversation[];initialConversation?:string;initialLead?:string;leads:Lead[];publications:Publication[];busy:boolean;mode:string;action:(work:()=>Promise<unknown>,message?:string)=>Promise<void>}>()
+const selectedId=ref(props.initialConversation ?? ''),message=ref(''),role=ref('customer'),search=ref(''),leadFilter=ref('all'),newPublication=ref('')
 const current=computed(()=>props.conversations.find(c=>c.id===selectedId.value)??props.conversations.at(-1))
-const selectedLeadId=ref(''),lead=computed(()=>props.leads.find(l=>l.id===selectedLeadId.value)??props.leads.find(l=>l.id===current.value?.lead_id))
+const selectedLeadId=ref(props.initialLead ?? ''),lead=computed(()=>props.leads.find(l=>l.id===selectedLeadId.value)??props.leads.find(l=>l.id===current.value?.lead_id))
 const capture=reactive({contact_key:'contact-demo-05',identity_name:'',summary:'',consent:false,contact_verified:false})
 const qualify=reactive({contact_verified:false,need_present:false,in_scope:false,reason:''})
 const filtered=computed(()=>props.leads.filter(l=>(leadFilter.value==='all'||l.qualification===leadFilter.value)&&`${l.contact_key} ${l.identity_name} ${l.summary}`.includes(search.value)))
-watch(()=>lead.value,l=>{if(l)Object.assign(qualify,{contact_verified:l.contact_verified,need_present:l.need_present,in_scope:l.in_scope,reason:''})})
+watch(()=>lead.value,l=>{if(l)Object.assign(qualify,{contact_verified:l.contact_verified,need_present:l.need_present,in_scope:l.in_scope,reason:''})},{immediate:true})
 watch(()=>current.value?.id,()=>{selectedLeadId.value='';capture.summary='';capture.consent=false;capture.contact_verified=false})
 async function create(){await props.action(async()=>{const c=await request<Conversation>('/conversations',{publication_id:newPublication.value});selectedId.value=c.id},'已创建来源关联咨询')}
 async function send(){if(!current.value||!message.value.trim())return;await props.action(async()=>{await request(`/conversations/${current.value!.id}/messages`,{client_message_id:crypto.randomUUID(),text:message.value,role:role.value,provider_mode:props.mode});message.value=''},'消息已记录（未对外发送）')}

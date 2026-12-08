@@ -308,6 +308,32 @@ def test_analytics_same_source_and_void(demo):
     assert a['channels'][0]['signed_cents']==0
     assert a['pending']['unfollowed_effective']==3
 
+def test_analytics_uses_current_run_records_and_channel_source(demo):
+    from api.app.db import State, Store
+    with demo.app.state.session_factory.begin() as db:
+        run_id=db.get(State,'active').value['run_id']
+        store=Store(db,run_id)
+        store.put('publication',dict(id='publication-xhs',channel='xiaohongshu',status='SIMULATED_SUCCESS',simulated=True,receipt='DEMO-XHS',content_version_id='content-xhs',review_id='review-xhs',created_at='2026-12-08'))
+        store.put('lead',dict(id='lead-xhs',contact_key='contact-xhs',identity_name='演示采购 XHS',summary='新渠道线索',contact_verified=True,need_present=True,in_scope=True,qualification='valid',consent=True,publication_id='publication-xhs',version=1,api_key='must-not-export'))
+        store.put('deal',dict(id='deal-xhs',lead_id='lead-xhs',amount_cents=34567,signed_at='2026-12-08',status='active',simulated=True))
+    result=get(demo,'/analytics')
+    assert result['totals']==get(demo,'/metrics')['totals']
+    assert {row['channel']:row for row in result['channels']}['xiaohongshu']=={'channel':'xiaohongshu','total':1,'effective':1,'deal_customers':1,'signed_cents':34567}
+    assert sum(row['signed_cents'] for row in result['channels'])==result['totals']['S']
+    exported=get(demo,'/exports/powerbi')
+    exported_lead=next(row for row in exported['tables']['leads'] if row['id']=='lead-xhs')
+    assert exported_lead['publication_id']=='publication-xhs'
+    assert any(row['id']==exported_lead['publication_id'] for row in exported['tables']['publications'])
+    assert 'api_key' not in exported_lead
+    assert sum(row['amount_cents'] for row in exported['tables']['deals'] if row['status']=='active')==result['totals']['S']
+
+    reset=post(demo,'/demo/reset',{'confirmation':'RESET','expected_run_id':run_id})
+    snapshot=get(demo,'/exports/powerbi')
+    assert snapshot['export_meta']['run_id']==reset['meta']['run_id']!=run_id
+    assert all(row['id']!='lead-xhs' for row in snapshot['tables']['leads'])
+    assert all(row['channel']!='xiaohongshu' for row in get(demo,'/analytics')['channels'])
+
+
 def test_powerbi_export_snapshot_and_safety(demo):
     export=get(demo,'/exports/powerbi')
     assert set(export['tables'])=={'leads','publications','conversations','followups','deals','expenses','tasks','campaigns'}

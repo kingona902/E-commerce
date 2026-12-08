@@ -46,7 +46,7 @@ cd ..
 
 ## 可选真实模型
 
-`.env` 配置 `MODEL_API_BASE`、`MODEL_API_KEY`、`MODEL_NAME`，Docker Compose读取。宿主直接启动时需将这三个值设为进程环境变量。内容生成选择remote模式后才使用远程端点；未配置时模板始终可用。
+`.env` 配置 `MODEL_API_BASE`、`MODEL_API_KEY`、`MODEL_NAME`，Docker Compose读取。宿主直接启动时需将这三个值设为进程环境变量。选择远程模型模式后，内容生成和支持的客服问答会使用远程端点；未配置时模板始终可用。
 
 使用OpenAI兼容的chat-completions服务。只输入合成资料，不填真实客户信息。Key不能写入前端、截图或Git。无Key不妨碍主线演示；真实模型可用性须用自己的端点另行验证。
 
@@ -60,13 +60,17 @@ cd ..
 6. 独立加载风险样例，观察拦截；或改资料后尝试复用旧审批，观察服务端拒绝。
 7. 演示下一轮前恢复基线。重复命令不会重复记账，作废签约会回退指标。
 
+## 经营分析与 Power BI
+
+从左侧导航打开「经营分析」，查看业务阶段、渠道贡献、任务执行和待跟进事项。点击「导出 Power BI 数据包」，下载八张 CSV 表与快照元数据。参见 [Power BI Desktop 导入与对账指南](docs/power-bi.md)。
+
 ## 验证
 
 ```powershell
 .\scripts\verify.ps1
 ```
 
-测试结果与已知限制会在 `docs/verification.md` 记录。开发阶段尚未完成最终验收时，不应将此README视作已通过声明。
+见 [验证记录](docs/verification.md)。
 
 ## Git 版本管理
 

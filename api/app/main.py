@@ -18,6 +18,7 @@ from sqlalchemy import select
 from . import schemas as s, content, crm, metrics
 from .adapter import configured
 from . import adapter
+from .analytics import analytics, powerbi_export
 from .consultation import safe_question
 from .db import connect, State, Store, Command, OperatorSession, uid, SCHEMA_VERSION
 from .demo import seed, demo_info
@@ -217,6 +218,8 @@ def create_app(database_url=None, static_dir=None):
     post_route('/followups/{id}/complete',s.Complete,lambda st,p,r,*_:crm.complete(st,r.path_params['id'],p))
     get_route('/deals',lambda st,*_:st.rows('deal'))
     post_route('/deals/{id}/void',s.Void,lambda st,p,r,*_:crm.void(st,r.path_params['id'],p))
+    get_route('/analytics',lambda st,*_:analytics(st))
+    get_route('/exports/powerbi',lambda st,*_:powerbi_export(st))
     get_route('/metrics',lambda st,*_:metrics.compute_metrics(st))
     get_route('/metrics/{metric}/details',lambda st,r,db:metrics.details(st,r.path_params['metric']))
     get_route('/audit',lambda st,*_:st.rows('audit'))

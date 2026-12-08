@@ -52,7 +52,11 @@ test('lead qualification and deal update the same metric dataset', async ({page}
  await task.getByRole('button',{name:'记录并完成跟进'}).click();
  await page.locator('.deal-form .el-select').click();
  await page.getByRole('option').filter({hasText:'contact-demo-05'}).click();
- await page.locator('.deal-form').getByRole('button',{name:'记录模拟签约'}).click();
+ await expect(page.getByRole('spinbutton',{name:'签约金额（元）'})).toHaveJSProperty('value','3000.00');
+ expect(await page.getByRole('spinbutton',{name:'签约金额（元）'}).evaluate(el=>el.validity.valid)).toBe(true);
+ const [signed] = await Promise.all([page.waitForResponse(r=>r.url().endsWith('/leads/lead-05/deals') && r.request().method()==='POST',{timeout:8000}),
+ await page.locator('.deal-form').getByRole('button',{name:'确认录入模拟签约'}).click()]);
+ expect(signed.status(), await signed.text()).toBe(200);
  await page.getByRole('link',{name:'结果看板'}).click();
  await expect(page.locator('.ledger')).toContainText('5 条');
  await expect(page.locator('.metric-card').filter({hasText:'签约达成率'})).toContainText('50.00%');
@@ -65,4 +69,18 @@ test('workspace responsive shell has no document overflow', async ({page})=>{
    await expect(page.getByRole('heading',{name:'内容工作台',exact:true})).toBeVisible();
    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
  }
+});
+
+test('analysis renders charts and downloads a Power BI snapshot', async ({page}) => {
+  await login(page);
+  await page.getByRole('link',{name:/经营分析/}).click();
+  await expect(page.getByRole('heading',{name:'业务阶段漏斗'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'渠道贡献'})).toBeVisible();
+  await expect(page.locator('svg, canvas').filter({visible:true}).first()).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button',{name:/导出 Power BI 数据包/}).click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/powerbi.*\.zip$/i);
+  expect(await download.failure()).toBeNull();
 });
