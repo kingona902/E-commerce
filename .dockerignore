@@ -1,0 +1,15 @@
+.git
+.venv
+.env
+.env.*
+**/node_modules
+**/dist
+**/__pycache__
+**/.pytest_cache
+**/data
+**/*.sqlite3
+**/*.db
+.impeccable
+.taste-skill
+test-results
+playwright-report
