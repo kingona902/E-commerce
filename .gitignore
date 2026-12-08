@@ -1,0 +1,18 @@
+# Local credentials and generated data
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+data/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+dist/
+playwright-report/
+test-results/
+.coverage
+htmlcov/
