@@ -7,6 +7,8 @@ import threading
 import httpx
 from .schemas import Block
 
+from .consultation import consult
+
 PROMPT_VERSION='v2.0'
 
 def configured():
@@ -15,7 +17,7 @@ def configured():
 def template(brief):
     audience=brief['target_customer']
     intro=f"给{audience}的采购信息整理" if brief['channel']=='xiaohongshu' else f"{audience}，采购前先确认这些信息"
-    blocks=[{'type':'copy','text':intro},{'type':'copy','text':f"本次目标：{brief['goal']}。先核对产品资料，再讨论具体需求。"}]
+    blocks=[{'type':'review_text','text':intro},{'type':'review_text','text':f"本次目标：{brief['goal']}。先核对产品资料，再讨论具体需求。"}]
     blocks += [{'type':'fact_ref','fact_id':x} for x in ('name','specification','moq','quote_policy','usage')]
     if brief['format']=='video':
         blocks += [{'type':'copy','text':f'镜头 {i}：{text}'} for i,text in enumerate(['面向目标采购人介绍需求背景','展示资料卡并说明规格与起订量','收集采购数量、用途和期望时间','邀请联系销售核实适用范围与报价'],1)]

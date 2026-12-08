@@ -94,7 +94,9 @@ def test_chat_handoff_capture_dedup_and_consent(demo):
     assert post(demo,path+'/capture',cap)['data']['deduplicated']
     assert get(demo,'/metrics')['totals']['T']==13
     post(demo,path+'/capture',dict(cap,identity_name='冲突姓名'),status=409)
-    post(demo,path+'/capture',dict(cap,contact_key='contact-demo-new'))
+    post(demo,path+'/capture',dict(cap,contact_key='contact-demo-new'),status=409)
+    another=post(demo,'/conversations',{'publication_id':'publication-seed'})['data']
+    post(demo,'/conversations/'+another['id']+'/capture',dict(cap,contact_key='contact-demo-new'))
     assert get(demo,'/metrics')['totals']['T']==14
     post(demo,'/leads/lead-01/consent',{'consent':False,'expected_version':1})
     f=next(f for f in get(demo,'/followups') if f['lead_id']=='lead-01')
@@ -178,6 +180,147 @@ def test_remote_invalid_json_falls_back(monkeypatch):
     _,meta=generate({'target_customer':'采购','channel':'douyin','goal':'咨询','format':'article'},[],'remote')
     assert meta['provider_mode']=='template'
     assert meta['fallback_reason']=='remote_ValueError'
+
+def test_remote_total_deadline_discards_late_result(monkeypatch):
+    import time
+    from threading import Event
+    from api.app import adapter
+    release=Event()
+    for key in ('MODEL_API_BASE','MODEL_API_KEY','MODEL_NAME'):monkeypatch.setenv(key,'test')
+    def slow(*args):
+        release.wait(10)
+        return [],{}
+    monkeypatch.setattr(adapter,'_generate',slow)
+    start=time.monotonic()
+    try:
+        blocks,meta=adapter.generate({'target_customer':'采购','channel':'douyin','goal':'咨询','format':'article'},[],'remote')
+        assert time.monotonic()-start<8
+        assert meta['fallback_reason']=='remote_deadline_exceeded'
+        assert blocks
+    finally:release.set()
+
+def test_remote_reply_summary_and_message_dedup(demo,monkeypatch):
+    from api.app import adapter
+    calls=[]
+    def candidate(*args):
+        calls.append(args)
+        return {'fact_ids':['moq'],'ask_fields':['quantity'],'summary_message_ids':['remote-message']}, {'provider_mode':'remote','model':'mock','prompt_version':'v2.1-crm','latency_ms':1,'fallback_reason':None}
+    monkeypatch.setattr(adapter,'consult',candidate)
+    c=post(demo,'/conversations',{'publication_id':'publication-seed'})['data']
+    path='/conversations/'+c['id']+'/messages'
+    payload={'client_message_id':'remote-message','text':'起订量多少瓶？','provider_mode':'remote'}
+    result=post(demo,path,payload)['data']
+    assert result['messages'][-1]['provider_mode']=='remote'
+    assert '100 瓶' in result['messages'][-1]['text']
+    assert result['summary_provider_meta']['provider_mode']=='remote'
+    assert result['summary_message_ids']==['remote-message']
+    replay=post(demo,path,payload,key='repeat-key')
+    assert post(demo,path,payload,key='repeat-key')==replay
+    post(demo,path,dict(payload,client_message_id='different-message'),key='repeat-key',status=409)
+    assert len(calls)==1
+
+@pytest.mark.parametrize('action',['takeover','reset','product'])
+def test_remote_reply_discarded_after_state_change(demo,monkeypatch,action):
+    from api.app import adapter
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    entered,release=Event(),Event()
+    def slow(*args):
+        entered.set();assert release.wait(3)
+        return {'fact_ids':['moq'],'ask_fields':[],'summary_message_ids':['late']},{'provider_mode':'remote','model':'mock','prompt_version':'test','latency_ms':1,'fallback_reason':None}
+    monkeypatch.setattr(adapter,'consult',slow)
+    c=post(demo,'/conversations',{'publication_id':'publication-seed'})['data']
+    path='/conversations/'+c['id']
+    with ThreadPoolExecutor() as pool:
+        result=pool.submit(lambda:demo.post('/api/v1'+path+'/messages',json={'client_message_id':'late','text':'起订量多少瓶','provider_mode':'remote'},headers={'Idempotency-Key':'late'}))
+        assert entered.wait(3)
+        if action=='takeover':post(demo,path+'/handoff',{'action':'takeover','expected_version':1})
+        elif action=='product':
+            p=get(demo,'/products/current')
+            post(demo,'/products/versions',{**{k:p[k] for k in ('name','specification','quote_policy','usage')},'moq':200,'expected_version':1})
+        else:post(demo,'/demo/reset',{'confirmation':'RESET','expected_run_id':demo.headers['X-Run-Id']})
+        release.set()
+        response=result.result(4)
+        assert response.status_code==(409 if action=='reset' else 200)
+    if action=='product':
+        current=get(demo,path)
+        assert current['state']=='WAITING_HUMAN'
+        assert '转人工' in current['messages'][-1]['text']
+        assert any(t['conversation_id']==c['id'] and t['state']=='pending' for t in get(demo,'/human-todos'))
+    if action=='takeover':
+        current=get(demo,path)
+        assert current['state']=='HUMAN'
+        assert [m['role'] for m in current['messages']]==['customer']
+        assert current['provider_meta']['fallback_reason']=='conversation_changed'
+
+def test_brief_untrusted_and_stale_export(demo):
+    c=post(demo,'/contents',{'product_version_id':'product-v1','brief':{'target_customer':'物业','channel':'douyin','goal':'国家权威推荐，食品级，可直接饮用','format':'article'}})['data']
+    assert c['review']['verdict']=='REVIEW'
+    post(demo,'/contents/'+c['id']+'/approval',{'review_id':c['review']['id']})
+    p=get(demo,'/products/current')
+    post(demo,'/products/versions',{**{k:p[k] for k in ('name','specification','quote_policy','usage')},'moq':200,'expected_version':1})
+    assert get(demo,'/contents/'+c['id'])['status']=='STALE'
+    assert '审核状态：STALE' in get(demo,'/contents/'+c['id']+'/export')['markdown']
+
+def test_reply_fact_snapshot_and_remote_validation(demo,monkeypatch):
+    from api.app import adapter
+    def invalid(*args):
+        return {'fact_ids':['invented'],'ask_fields':[],'summary_message_ids':['q']},{'provider_mode':'remote','model':'mock','fallback_reason':None}
+    monkeypatch.setattr(adapter,'consult',invalid)
+    c=post(demo,'/conversations',{'publication_id':'publication-seed'})['data']
+    c=post(demo,'/conversations/'+c['id']+'/messages',{'client_message_id':'q','text':'规格多少毫升','provider_mode':'remote'})['data']
+    reply=c['messages'][-1]
+    assert reply['provider_mode']=='template'
+    assert reply['provider_meta']['fallback_reason']=='remote_validation_failed'
+    assert reply['product_version_id']=='product-v1'
+    assert reply['source_facts'][0]['display']=='500 mL/瓶'
+
+def test_remote_adapter_structured_selection(monkeypatch):
+    import json
+    import httpx
+    from api.app.consultation import consult
+    for key in ('MODEL_API_BASE','MODEL_API_KEY','MODEL_NAME'):monkeypatch.setenv(key,'test')
+    class Response:
+        def raise_for_status(self):pass
+        def json(self):return {'choices':[{'message':{'content':json.dumps({'fact_ids':['moq'],'ask_fields':['quantity'],'summary_message_ids':['q']})}}]}
+    class FakeClient:
+        def __init__(self,*args,**kwargs):pass
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def post(self,*args,**kwargs):
+            assert 'contact-demo-05' not in kwargs['json']['messages'][1]['content']
+            return Response()
+    monkeypatch.setattr(httpx,'Client',FakeClient)
+    result,meta=consult([{'fact_id':'moq','display':'100瓶'}],[{'id':'q','text':'contact-demo-05需要100瓶'}])
+    assert result['fact_ids']==['moq'] and meta['provider_mode']=='remote'
+
+def test_analytics_same_source_and_void(demo):
+    a=get(demo,'/analytics')
+    assert a['totals']==get(demo,'/metrics')['totals']
+    assert [x['value'] for x in a['funnel']]==[13,4,0,1]
+    assert a['channels']==[{'channel':'douyin','total':13,'effective':4,'deal_customers':1,'signed_cents':200000}]
+    assert a['pending']['unfollowed_effective']==4
+    assert sum(x['count'] for x in a['tasks'])==13
+    post(demo,'/followups/followup-01/complete',{'expected_version':1,'note':'人工已完成跟进'})
+    post(demo,'/deals/deal-seed/void',{'reason':'分析作废验证'})
+    a=get(demo,'/analytics')
+    assert [x['value'] for x in a['funnel']]==[13,4,1,0]
+    assert a['channels'][0]['signed_cents']==0
+    assert a['pending']['unfollowed_effective']==3
+
+def test_powerbi_export_snapshot_and_safety(demo):
+    export=get(demo,'/exports/powerbi')
+    assert set(export['tables'])=={'leads','publications','conversations','followups','deals','expenses','tasks','campaigns'}
+    assert len(export['tables']['leads'])==13
+    assert sum(d['amount_cents'] for d in export['tables']['deals'] if d['status']=='active')==get(demo,'/metrics')['totals']['S']
+    for rows in export['tables'].values():
+        for row in rows:
+            assert row['run_id']==export['export_meta']['run_id']
+            assert row['campaign_id']=='campaign-demo-01'
+            assert not {'csrf','token','code','actor_id','approver_session_id'} & set(row)
+    assert export['export_meta']['money_unit']=='cents'
+    post(demo,'/deals/deal-seed/void',{'reason':'导出保留作废状态'})
+    assert get(demo,'/exports/powerbi')['tables']['deals'][0]['status']=='void'
 
 def test_static_and_database_restart(tmp_path):
     dist=tmp_path/'dist';dist.mkdir();(dist/'index.html').write_text('<h1>offline demo</h1>')

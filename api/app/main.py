@@ -17,6 +17,8 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from . import schemas as s, content, crm, metrics
 from .adapter import configured
+from . import adapter
+from .consultation import safe_question
 from .db import connect, State, Store, Command, OperatorSession, uid, SCHEMA_VERSION
 from .demo import seed, demo_info
 from .errors import DomainError, require, entity
@@ -84,7 +86,9 @@ def create_app(database_url=None, static_dir=None):
             except ValidationError as exc:
                 raise DomainError(422,'VALIDATION','; '.join(f"{'.'.join(map(str,e['loc']))}: {e['msg']}" for e in exc.errors()))
             generated = None
-            if path == '/contents':
+            prepared = None
+            remote_message = path == '/conversations/{id}/messages' and payload['provider_mode']=='remote' and payload['role']=='customer'
+            if path == '/contents' or remote_message:
                 # Validate authority before spending model budget. Snapshot facts, then
                 # release the DB transaction and event loop while remote work runs.
                 with factory() as before_db:
@@ -96,13 +100,27 @@ def create_app(database_url=None, static_dir=None):
                     require(request.headers.get('X-Run-Id')==before_meta['run_id'],'演示运行已变化','STALE_RUN')
                     require(bool(request.headers.get('Idempotency-Key')),'必须提供Idempotency-Key','VALIDATION',422)
                     snapshot=Store(before_db,before_meta['run_id'])
-                    facts=entity(snapshot,'product',payload['product_version_id'])['facts']
+                    if path == '/contents':
+                        facts=entity(snapshot,'product',payload['product_version_id'])['facts']
+                    else:
+                        conversation=entity(snapshot,'conversation',request.path_params['id'])
+                        product=content.current_product(snapshot)
+                        facts=product['facts']
+                        already=next((m for m in conversation['messages'] if m['id']==payload['client_message_id']),None)
+                        if already:
+                            require(already['text']==payload['text'] and already['role']==payload['role'],'消息ID已用于不同内容')
                     cached=before_db.scalar(select(Command).where(Command.run_id==before_meta['run_id'],Command.command==request.url.path,Command.key==request.headers['Idempotency-Key']))
                     if cached:
                         digest=hashlib.sha256(json.dumps(payload,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
                         require(cached.payload_hash==digest,'幂等键已用于不同请求','IDEMPOTENCY_CONFLICT')
                         return cached.response
-                generated=await run_in_threadpool(content.generate,payload['brief'],facts,payload['provider_mode'])
+                if path == '/contents':
+                    generated=await run_in_threadpool(content.generate,payload['brief'],facts,payload['provider_mode'])
+                elif not already and conversation['state']=='BOT' and safe_question(payload['text']):
+                    history=[{'id':m['id'],'text':m['text']} for m in conversation['messages'] if m['role']=='customer'][-5:]
+                    history.append({'id':payload['client_message_id'],'text':payload['text']})
+                    candidate,provider_meta=await run_in_threadpool(adapter.consult,facts,history)
+                    prepared=dict(candidate=candidate,meta=provider_meta,version=conversation['version'],product_version_id=product['id'])
             with app.state.command_lock, factory.begin() as db:
                 actor=operator(db,request)
                 require(actor is not None,'请先使用本地访问码登录','UNAUTHORIZED',401)
@@ -120,7 +138,9 @@ def create_app(database_url=None, static_dir=None):
                     require(old.payload_hash==digest,'幂等键已用于不同请求','IDEMPOTENCY_CONFLICT')
                     return old.response
                 store=Store(db,run_id)
-                result=content.create_content(store,payload,generated) if path == '/contents' else fn(store,payload,request,actor,db)
+                if path == '/contents':result=content.create_content(store,payload,generated)
+                elif remote_message:result=crm.message(store,request.path_params['id'],payload,prepared)
+                else:result=fn(store,payload,request,actor,db)
                 active=db.get(State,'active')
                 active.value=dict(active.value,revision=active.value['revision']+1)
                 Store(db,active.value['run_id']).audit(command,result.get('id','') if isinstance(result,dict) else '',actor.actor_id,after={'request_id':uid('request')})

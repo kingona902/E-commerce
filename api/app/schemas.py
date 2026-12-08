@@ -49,6 +49,7 @@ class MessageInput(Input):
     client_message_id: str = Field(min_length=1,max_length=100)
     text: str = Field(min_length=1,max_length=2000)
     role: Literal['customer','human'] = 'customer'
+    provider_mode: Literal['template','remote'] = 'template'
 class Handoff(Input):
     action: Literal['takeover','resume','request']
     expected_version: int

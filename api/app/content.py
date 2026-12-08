@@ -32,6 +32,9 @@ def decorated(store,item):
     reviews=[r for r in store.rows('review') if r['content_version_id']==item['id']]
     result['review']=reviews[-1] if reviews else None
     result['status']='APPROVED' if result['review'] and result['review']['approved'] else 'BLOCKED' if result['review'] and result['review']['verdict']=='BLOCK' else 'REVIEW_PENDING'
+    if item['product_version_id']!=current_product(store)['id']:
+        result['status']='STALE'
+        result['stale_reason']='资料已更新；历史批准保留但不再可发布'
     return result
 
 def render(blocks,p):
